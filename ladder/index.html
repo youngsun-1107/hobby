@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>장소 사다리타기</title>
+<meta name="claude:search" content="모일 장소를 사다리타기로 하나 정하는 게임. 위쪽 출발점 하나를 고르면 선이 사다리를 타고 내려가 아래에 가려진 장소 중 하나에 도착한다. 장소 이름은 바꿀 수 있고, 사다리를 새로 섞을 수 있다. 사다리 게임, 아미다쿠지, 랜덤 장소 정하기.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap">
+<style>
+:root{color-scheme:light;--bg:#ffe14d;--ink:#1d1a14;--card:#fff8d6;--red:#ff4d3d;--blue:#2c5cff;--rail:#1d1a14;
+  --f-d:"Jua","Apple SD Gothic Neo","Malgun Gothic",sans-serif;--f-b:"Gowun Dodum","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif}
+:root[data-theme=dark]{color-scheme:dark}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1b1a2e;--ink:#fff6cf;--card:#2a2945;--rail:#fff6cf;--blue:#8aa4ff}}
+:root[data-theme=dark]{--bg:#1b1a2e;--ink:#fff6cf;--card:#2a2945;--rail:#fff6cf;--blue:#8aa4ff}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 var(--f-b);overflow-x:clip;min-height:100vh}
+.band{padding-block:clamp(20px,4vw,40px);padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
+h1{margin:0;font-family:var(--f-d);font-weight:400;font-size:clamp(2.2rem,7vw,3.2rem);line-height:1.05}
+p{margin:0}
+button,input{font:inherit}
+:focus-visible{outline:3px solid var(--blue);outline-offset:3px;border-radius:8px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.btn{min-height:48px;padding:10px 20px;border:3px solid var(--ink);border-radius:99px;background:var(--card);color:var(--ink);font-family:var(--f-d);font-size:1.15rem;cursor:pointer;box-shadow:0 4px 0 var(--ink)}
+.btn:active{transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
+.btn:disabled{opacity:.45;cursor:default;transform:none}
+.btn.main{background:var(--red);color:#fff}
+#places{flex:1 1 220px;min-height:48px;font-size:16px;padding:10px 16px;border:3px solid var(--ink);border-radius:14px;background:var(--card);color:var(--ink)}
+label{font-family:var(--f-d);font-size:1.05rem}
+
+#board{background:var(--card);border:3px solid var(--ink);border-radius:28px;padding:16px clamp(10px,3vw,24px);box-shadow:0 8px 0 var(--ink);display:flex;flex-direction:column;gap:6px}
+.tops,.bots{display:grid;gap:8px}
+.st{min-height:52px;border:3px solid var(--ink);border-radius:16px;background:var(--bg);color:var(--ink);font-family:var(--f-d);font-size:1.3rem;cursor:pointer}
+.st.on{background:var(--blue);color:#fff}
+.st:disabled{cursor:default}
+.bt{min-height:58px;border:3px solid var(--ink);border-radius:16px;display:grid;place-items:center;font-family:var(--f-d);font-size:clamp(1.1rem,4vw,1.5rem);text-align:center;padding:4px;background:repeating-linear-gradient(-45deg,var(--ink) 0 6px,transparent 6px 14px);color:transparent;transition:background .3s,color .3s}
+.bt.open{background:var(--bg);color:var(--ink)}
+.bt.win{background:var(--red);color:#fff;transform:scale(1.06)}
+svg{display:block;width:100%;height:auto}
+#path{fill:none;stroke:var(--red);stroke-width:9;stroke-linecap:round;stroke-linejoin:round}
+#result{font-family:var(--f-d);font-size:clamp(1.8rem,7vw,2.6rem);line-height:1.1;text-align:center;min-height:1.2em}
+#result b{color:var(--red);font-weight:400}
+#msg{color:var(--red);min-height:1.5em}
+@media(prefers-reduced-motion:reduce){.bt{transition:none}}
+</style>
+</head>
+<body>
+<div class="band"><div class="wrap">
+  <div>
+    <h1>장소 사다리타기</h1>
+    <p>위에서 번호 하나를 고르면 사다리를 타고 내려가 장소가 정해져요.</p>
+  </div>
+
+  <div class="row">
+    <label for="places">장소</label>
+    <input type="text" id="places" value="건대, 중화, 공덕" autocomplete="off">
+    <button type="button" class="btn" id="mix">사다리 새로 섞기</button>
+  </div>
+  <p id="msg"></p>
+
+  <div id="board">
+    <div class="tops" id="tops"></div>
+    <svg id="lad" role="img" aria-label="사다리"></svg>
+    <div class="bots" id="bots"></div>
+  </div>
+
+  <p id="result" aria-live="polite"></p>
+  <div class="row" style="justify-content:center">
+    <button type="button" class="btn main" id="rand">아무거나 출발</button>
+    <button type="button" class="btn" id="all">나머지도 공개</button>
+  </div>
+</div></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const GAP=100,H=420,TOP=10,BOT=H-10,ROWS=9;
+let S={places:[],rungs:[],bottom:[],picked:null,all:false},busy=false;
+
+function parse(v){const seen=new Set();return v.split(/[,\n]/).map(s=>s.trim()).filter(s=>s&&!seen.has(s)&&seen.add(s))}
+function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+
+/* 가로줄: rows[r] = 왼쪽 기둥 번호 목록 (붙어 있지 않게) */
+function makeRungs(n){
+  const rows=[];
+  for(let r=0;r<ROWS;r++){
+    const row=[];
+    for(let c=0;c<n-1;c++){if(!row.includes(c-1)&&Math.random()<.5)row.push(c)}
+    rows.push(row);
+  }
+  for(let c=0;c<n-1;c++)if(!rows.some(r=>r.includes(c))){const r=Math.floor(Math.random()*ROWS);if(!rows[r].includes(c-1)&&!rows[r].includes(c+1))rows[r].push(c)}
+  return rows;
+}
+const x=c=>GAP/2+c*GAP, y=r=>TOP+30+r*((BOT-TOP-60)/(ROWS-1));
+
+function trace(start){
+  let c=start;const pts=[[x(c),TOP]];
+  S.rungs.forEach((row,r)=>{
+    let nc=c;if(row.includes(c))nc=c+1;else if(row.includes(c-1))nc=c-1;
+    if(nc!==c){pts.push([x(c),y(r)],[x(nc),y(r)]);c=nc}
+  });
+  pts.push([x(c),BOT]);return {pts,end:c};
+}
+
+function setup(keepPlaces){
+  const p=parse($('places').value);
+  if(p.length<2){$('msg').textContent='장소를 두 개 이상 적어 주세요.';return}
+  $('msg').textContent='';
+  S={places:p,rungs:makeRungs(p.length),bottom:shuffle(p),picked:null,all:false};
+  render();
+}
+
+function render(){
+  const n=S.places.length,W=n*GAP,cols=`repeat(${n},minmax(0,1fr))`;
+  $('tops').style.gridTemplateColumns=$('bots').style.gridTemplateColumns=cols;
+  $('tops').innerHTML=S.places.map((_,i)=>`<button type="button" class="st${S.picked===i?' on':''}" data-i="${i}" ${S.picked!==null||busy?'disabled':''}>${i+1}번</button>`).join('');
+  const end=S.picked!==null&&!busy?trace(S.picked).end:-1;
+  $('bots').innerHTML=S.bottom.map((p,i)=>`<div class="bt${i===end?' win':(S.all?' open':'')}">${i===end||S.all?esc(p):'?'}</div>`).join('');
+  const lad=$('lad');lad.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  lad.innerHTML=S.places.map((_,c)=>`<line x1="${x(c)}" y1="${TOP}" x2="${x(c)}" y2="${BOT}" stroke="var(--rail)" stroke-width="6" stroke-linecap="round"/>`).join('')+
+    S.rungs.flatMap((row,r)=>row.map(c=>`<line x1="${x(c)}" y1="${y(r)}" x2="${x(c+1)}" y2="${y(r)}" stroke="var(--rail)" stroke-width="6" stroke-linecap="round"/>`)).join('')+
+    (S.picked!==null?`<polyline id="path" points="${trace(S.picked).pts.map(p=>p.join(',')).join(' ')}"/>`:'');
+  $('result').innerHTML=end>=0?`오늘은 <b>${esc(S.bottom[end])}</b>!`:(S.picked===null?'':'');
+  $('rand').disabled=S.picked!==null||busy;
+  $('all').hidden=S.picked===null||busy||S.all;
+  window.claude?.hot?.snapshot?.(()=>S);
+}
+
+function go(i){
+  if(busy||S.picked!==null)return;
+  S.picked=i;
+  if(reduce){render();return}
+  busy=true;render();
+  const pl=$('path'),len=pl.getTotalLength();
+  pl.style.strokeDasharray=len;pl.style.strokeDashoffset=len;
+  pl.getBoundingClientRect();
+  pl.style.transition=`stroke-dashoffset ${Math.min(3.2,1+len/600)}s linear`;
+  pl.style.strokeDashoffset=0;
+  pl.addEventListener('transitionend',()=>{busy=false;render()},{once:true});
+}
+
+$('tops').addEventListener('click',e=>{const b=e.target.closest('.st');if(b&&!b.disabled)go(+b.dataset.i)});
+$('rand').addEventListener('click',()=>go(Math.floor(Math.random()*S.places.length)));
+$('mix').addEventListener('click',()=>{if(!busy)setup()});
+$('places').addEventListener('keydown',e=>{if(e.key==='Enter'&&!busy)setup()});
+$('all').addEventListener('click',()=>{S.all=true;render()});
+
+function boot(d){
+  if(d&&Array.isArray(d.places)&&d.places.length>1&&Array.isArray(d.rungs)){S=d;$('places').value=S.places.join(', ');render()}
+  else setup();
+}
+window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data??{});
+}
+</script>
+</body>
+</html>
