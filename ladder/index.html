@@ -45,7 +45,28 @@ svg{display:block;width:100%;height:auto}
 #result{font-family:var(--f-d);font-size:clamp(1.8rem,7vw,2.6rem);line-height:1.1;text-align:center;min-height:1.2em}
 #result b{color:var(--red);font-weight:400}
 #msg{color:var(--red);min-height:1.5em}
-@media(prefers-reduced-motion:reduce){.bt{transition:none}}
+#dot{fill:var(--red);stroke:var(--card);stroke-width:5}
+#drum{font-family:var(--f-d);font-size:1.4rem;text-align:center;min-height:1.6em;animation:beat .25s infinite alternate}
+@keyframes beat{to{transform:scale(1.12)}}
+#show{position:fixed;inset:0;z-index:5;display:grid;place-items:center;padding:16px;background:rgba(10,8,20,.88);color:#fff6cf;text-align:center;overflow:hidden}
+#show .in{display:flex;flex-direction:column;align-items:center;gap:14px}
+#show .q{font-family:var(--f-d);font-size:clamp(1.4rem,5vw,2rem);animation:fade .6s both}
+#show .nm{font-family:var(--f-d);font-size:clamp(5rem,26vw,11rem);line-height:1;color:#ffe14d;text-shadow:0 8px 0 #ff4d3d,0 0 60px rgba(255,225,77,.6);opacity:0}
+#show.hit .nm{animation:slam .7s cubic-bezier(.2,1.6,.4,1) forwards}
+#show.hit{animation:shake .5s .1s}
+#show .rays{position:absolute;inset:-50%;background:repeating-conic-gradient(rgba(255,225,77,.13) 0 10deg,transparent 10deg 20deg);opacity:0;z-index:-1}
+#show.hit .rays{opacity:1;animation:spin 14s linear infinite}
+#show .ok{opacity:0}
+#show.hit .ok{animation:fade .4s 1s forwards}
+#flash{position:fixed;inset:0;background:#fff;z-index:6;pointer-events:none;opacity:0}
+#flash.go{animation:flash .5s}
+#fx{position:fixed;inset:0;pointer-events:none;z-index:7;width:100%;height:100%}
+@keyframes slam{0%{opacity:0;transform:scale(4) rotate(-8deg)}60%{opacity:1;transform:scale(.9) rotate(2deg)}100%{opacity:1;transform:none}}
+@keyframes shake{20%,60%{transform:translate(-10px,6px)}40%,80%{transform:translate(10px,-6px)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes fade{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes flash{0%{opacity:.9}100%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.bt{transition:none}#drum,#show *,#show,#flash{animation:none!important}#show .nm,#show .ok{opacity:1}}
 </style>
 </head>
 <body>
@@ -68,6 +89,7 @@ svg{display:block;width:100%;height:auto}
     <div class="bots" id="bots"></div>
   </div>
 
+  <p id="drum" aria-hidden="true"></p>
   <p id="result" aria-live="polite"></p>
   <div class="row" style="justify-content:center">
     <button type="button" class="btn main" id="rand">아무거나 출발</button>
@@ -75,6 +97,13 @@ svg{display:block;width:100%;height:auto}
   </div>
 </div></div>
 
+<div id="show" hidden role="dialog" aria-live="assertive"><div class="rays"></div><div class="in">
+  <p class="q">오늘 모일 곳은…</p>
+  <p class="nm" id="nm"></p>
+  <button type="button" class="btn main ok" id="ok">좋아, 여기로!</button>
+</div></div>
+<div id="flash"></div>
+<canvas id="fx" aria-hidden="true"></canvas>
 <script>
 {
 const $=id=>document.getElementById(id);
@@ -126,6 +155,7 @@ function render(){
   lad.innerHTML=S.places.map((_,c)=>`<line x1="${x(c)}" y1="${TOP}" x2="${x(c)}" y2="${BOT}" stroke="var(--rail)" stroke-width="6" stroke-linecap="round"/>`).join('')+
     S.rungs.flatMap((row,r)=>row.map(c=>`<line x1="${x(c)}" y1="${y(r)}" x2="${x(c+1)}" y2="${y(r)}" stroke="var(--rail)" stroke-width="6" stroke-linecap="round"/>`)).join('')+
     (S.picked!==null?`<polyline id="path" points="${trace(S.picked).pts.map(p=>p.join(',')).join(' ')}"/>`:'');
+  $('drum').textContent=busy?'두구두구두구…':'';
   $('result').innerHTML=end>=0?`오늘은 <b>${esc(S.bottom[end])}</b>!`:(S.picked===null?'':'');
   $('rand').disabled=S.picked!==null||busy;
   $('all').hidden=S.picked===null||busy||S.all;
@@ -135,15 +165,48 @@ function render(){
 function go(i){
   if(busy||S.picked!==null)return;
   S.picked=i;
-  if(reduce){render();return}
+  if(reduce){render();finale();return}
   busy=true;render();
-  const pl=$('path'),len=pl.getTotalLength();
+  const pl=$('path'),len=pl.getTotalLength(),dur=Math.min(5500,2600+len*2.2),t0=performance.now();
   pl.style.strokeDasharray=len;pl.style.strokeDashoffset=len;
-  pl.getBoundingClientRect();
-  pl.style.transition=`stroke-dashoffset ${Math.min(3.2,1+len/600)}s linear`;
-  pl.style.strokeDashoffset=0;
-  pl.addEventListener('transitionend',()=>{busy=false;render()},{once:true});
+  pl.insertAdjacentHTML('afterend','<circle id="dot" r="13"/>');
+  const dot=$('dot');
+  /* 처음엔 빠르게, 끝으로 갈수록 느려지며 긴장감 */
+  const ease=t=>t<.6?t/.6*.8:.8+.2*(1-(1-(t-.6)/.4)**3);
+  const step=now=>{
+    const t=Math.min(1,(now-t0)/dur),d=len*ease(t),pt=pl.getPointAtLength(d);
+    pl.style.strokeDashoffset=len-d;dot.setAttribute('cx',pt.x);dot.setAttribute('cy',pt.y);
+    if(t<1)requestAnimationFrame(step);else setTimeout(finale,350);
+  };
+  requestAnimationFrame(step);
 }
+
+function finale(){
+  const place=S.bottom[trace(S.picked).end];
+  $('nm').textContent=place;$('show').className='';$('show').hidden=false;
+  if(reduce){$('show').className='hit';busy=false;render();return}
+  setTimeout(()=>{
+    $('show').className='hit';$('flash').className='';void $('flash').offsetWidth;$('flash').className='go';
+    burst(260);busy=false;render();setTimeout(()=>burst(160),700);
+  },1700);
+}
+
+const cv=$('fx'),cx=cv.getContext('2d');let parts=[],raf=0;
+function burst(n){
+  if(reduce)return;
+  cv.width=innerWidth;cv.height=innerHeight;
+  const cols=['#ffe14d','#ff4d3d','#2c5cff','#ffffff','#4fd1a1'];
+  for(let k=0;k<n;k++){const a=Math.random()*Math.PI*2,v=Math.random()*16+4;
+    parts.push({x:innerWidth/2,y:innerHeight*.45,vx:Math.cos(a)*v,vy:Math.sin(a)*v-6,r:Math.random()*7+3,c:cols[k%cols.length],a:Math.random()*6,life:140+Math.random()*80})}
+  if(!raf)raf=requestAnimationFrame(tick);
+}
+function tick(){
+  cx.clearRect(0,0,cv.width,cv.height);parts=parts.filter(p=>--p.life>0);
+  for(const p of parts){p.vy+=.28;p.vx*=.985;p.x+=p.vx;p.y+=p.vy;p.a+=.2;cx.save();cx.translate(p.x,p.y);cx.rotate(p.a);cx.fillStyle=p.c;cx.fillRect(-p.r,-p.r/2,p.r*2,p.r);cx.restore()}
+  raf=parts.length?requestAnimationFrame(tick):0;
+}
+$('ok').addEventListener('click',()=>{$('show').hidden=true});
+addEventListener('keydown',e=>{if(e.key==='Escape')$('show').hidden=true});
 
 $('tops').addEventListener('click',e=>{const b=e.target.closest('.st');if(b&&!b.disabled)go(+b.dataset.i)});
 $('rand').addEventListener('click',()=>go(Math.floor(Math.random()*S.places.length)));
