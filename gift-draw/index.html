@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>랜덤 선물 뽑기</title>
-<meta name="claude:search" content="여럿이 서로 가져온 선물을 랜덤으로 나눠 갖는 선물 교환 뽑기 게임. 순서대로 포장된 선물 상자 중 하나를 고르거나 룰렛으로 뽑으면 상자가 열리며 누구의 선물인지 나오고, 자기 선물은 나오지 않게 할 수 있다. 크리스마스 마니또, 시크릿 산타, 선물 교환 추첨기 같은 파티 게임.">
+<meta name="claude:search" content="여럿이 서로 가져온 선물을 랜덤으로 나눠 갖는 선물 교환 뽑기 게임. 순서대로 포장된 선물 상자 중 하나를 고르거나 룰렛으로 뽑으면 상자가 열리며 누구의 선물인지 나오고, 자기 선물이나 커플끼리의 선물은 나오지 않게 할 수 있다. 크리스마스 마니또, 시크릿 산타, 선물 교환 추첨기 같은 파티 게임.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap">
@@ -41,7 +41,7 @@ button,input{font:inherit}
 /* setup */
 #setup{background:rgba(0,0,0,.18);border-radius:24px;padding:18px;display:flex;flex-direction:column;gap:14px}
 #setup label{color:var(--muted)}
-#names{flex:1 1 260px;min-height:48px;font-size:16px;padding:10px 16px;border-radius:14px;border:2px solid rgba(255,246,236,.25);background:var(--bg2);color:var(--snow)}
+#names,#couples{flex:1 1 260px;min-height:48px;font-size:16px;padding:10px 16px;border-radius:14px;border:2px solid rgba(255,246,236,.25);background:var(--bg2);color:var(--snow)}
 .chk{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
 .chk input{width:22px;height:22px;accent-color:var(--gold)}
 
@@ -113,9 +113,11 @@ button,input{font:inherit}
     <label for="names">참가자 (쉼표로 구분)</label>
     <div class="row">
       <input type="text" id="names" value="민기, 가희, 윤하, 준후, 영선, 나윤" autocomplete="off">
-      <button type="button" class="btn" id="start">게임 시작</button>
     </div>
     <label class="chk"><input type="checkbox" id="noself" checked> 내 선물은 나에게 안 나오게</label>
+    <label for="couples">커플 (커플끼리는 서로 선물이 안 나와요 · 쉼표로 구분)</label>
+    <input type="text" id="couples" value="영선-나윤, 민기-가희, 준후-윤하" autocomplete="off" style="flex:none">
+    <div class="row"><button type="button" class="btn" id="start">게임 시작</button></div>
     <p id="msg"></p>
   </div>
 
@@ -155,22 +157,23 @@ const WRAP=[['#e23a4f','#b71d33','#ffd75e'],['#2f8f6a','#1d6a4c','#ffcf4a'],['#f
   ['#3a7bd5','#2558a3','#ffffff'],['#f6efe4','#d9ccb8','#c4142f'],['#9b4dca','#6f2f99','#ffd75e'],
   ['#ff8a3d','#d9621a','#2f8f6a'],['#e95f9a','#c03a75','#ffffff']];
 
-let S={phase:'setup',names:[],order:[],turn:0,noSelf:true,box:{},pick:{},hist:[]};
+let S={phase:'setup',names:[],order:[],turn:0,noSelf:true,mate:{},box:{},pick:{},hist:[]};
 let busy=false;
 
 function parse(v){const seen=new Set();return v.split(/[,\n]/).map(s=>s.trim()).filter(s=>s&&!seen.has(s)&&seen.add(s))}
 function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 
 /* 남은 사람들이 모두 (자기 선물 없이) 받을 수 있는지 */
+function can(d,g){return !(S.noSelf&&g===d)&&(S.mate||{})[d]!==g}
 function ok(drawers,gifts){
   if(!drawers.length)return true;
   const [d,...rest]=drawers;
-  return gifts.some((g,i)=>(!S.noSelf||g!==d)&&ok(rest,gifts.filter((_,k)=>k!==i)));
+  return gifts.some((g,i)=>can(d,g)&&ok(rest,gifts.filter((_,k)=>k!==i)));
 }
 function taken(){return new Set(Object.values(S.box))}
 function choices(){
   const cur=S.order[S.turn],left=S.names.filter(n=>!taken().has(n)),after=S.order.slice(S.turn+1);
-  return left.filter(g=>(!S.noSelf||g!==cur)&&ok(after,left.filter(x=>x!==g)));
+  return left.filter(g=>can(cur,g)&&ok(after,left.filter(x=>x!==g)));
 }
 
 function gift(i,c){
@@ -215,8 +218,17 @@ function render(){
 function start(){
   const names=parse($('names').value);
   if(names.length<2){$('msg').textContent='두 명 이상 적어 주세요.';return}
+  const mate={};
+  for(const c of $('couples').value.split(/[,\n]/).map(x=>x.trim()).filter(Boolean)){
+    const [a,b]=c.split(/\s*[-~/&]\s*|\s+/).filter(Boolean);
+    if(!a||!b||!names.includes(a)||!names.includes(b)||a===b){$('msg').textContent=`커플 "${c}"을(를) 확인해 주세요. 참가자 이름을 "영선-나윤"처럼 적어요.`;return}
+    if(mate[a]||mate[b]){$('msg').textContent=`${mate[a]?a:b}이(가) 두 커플에 들어 있어요.`;return}
+    mate[a]=b;mate[b]=a;
+  }
+  S={phase:'play',names,order:[],turn:0,noSelf:$('noself').checked,mate,box:{},pick:{},hist:[]};
+  if(!ok(names,names)){$('msg').textContent='이 조건으로는 모두가 선물을 받을 수 없어요. 커플이나 참가자를 바꿔 주세요.';S.phase='setup';return}
   $('msg').textContent='';
-  S={phase:'play',names,order:shuffle(names),turn:0,noSelf:$('noself').checked,box:{},pick:{},hist:[]};
+  S.order=shuffle(names);
   render();
 }
 
@@ -273,7 +285,7 @@ $('names').addEventListener('keydown',e=>{if(e.key==='Enter')start()});
 $('names').addEventListener('input',()=>{if(S.phase==='setup')render()});
 $('spin').addEventListener('click',spin);
 $('undo').addEventListener('click',undo);
-$('again').addEventListener('click',()=>{if(S.names.length)$('names').value=S.names.join(', ');$('noself').checked=S.noSelf;S={phase:'setup',names:[],order:[],turn:0,noSelf:S.noSelf,box:{},pick:{},hist:[]};render()});
+$('again').addEventListener('click',()=>{if(S.names.length)$('names').value=S.names.join(', ');$('noself').checked=S.noSelf;S={phase:'setup',names:[],order:[],turn:0,noSelf:S.noSelf,mate:{},box:{},pick:{},hist:[]};render()});
 $('stage').addEventListener('click',e=>{const b=e.target.closest('.box');if(b&&!b.disabled)openBox(+b.dataset.i)});
 $('rv-ok').addEventListener('click',()=>{$('reveal').hidden=true});
 $('reveal').addEventListener('click',e=>{if(e.target.id==='reveal')$('reveal').hidden=true});
