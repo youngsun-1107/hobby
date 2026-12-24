@@ -45,6 +45,8 @@ section{display:flex;flex-direction:column;gap:18px}
 .hero h1 span{display:block}
 .hero h1 .pre{font-family:var(--f-display);font-size:.3em;line-height:1.2;letter-spacing:0;color:var(--ice);margin-bottom:.2em}
 .members{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.members.pickable .m{cursor:pointer;border:2px solid transparent}
+.members.pickable .m.on{border-color:var(--ember);color:var(--ember)}
 .members .m{font-family:var(--f-display);font-size:1.05rem;padding:5px 14px;border-radius:99px;background:var(--night-3)}
 .hero h1 .x{color:var(--crane);font-size:.5em;letter-spacing:0;margin-top:.3em}
 .meta{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
@@ -186,9 +188,10 @@ footer{font-size:.8rem;color:var(--muted)}
   <canvas id="snow" aria-hidden="true"></canvas>
   <span class="label">Cheorwon · Christmas 2026</span>
   <h1><span class="pre">중화동 깔롱커플의</span><span>철원</span><span class="x">X-MAS</span></h1>
-  <div class="members" aria-label="멤버">
+  <div class="members" id="members" aria-label="멤버">
     <span class="label">Members</span>
     <span class="m">나윤</span><span class="m">종호</span><span class="m">채연</span><span class="m">영선</span>
+    <span class="label" id="me-hint" hidden>내 이름을 눌러 주세요</span>
   </div>
   <div class="meta">
     <span class="pill dday" id="dday">D-?</span>
@@ -284,6 +287,8 @@ footer{font-size:.8rem;color:var(--muted)}
 
 <script>
 (function(){
+  /* Firebase 웹 설정 (공개돼도 되는 값). 비어 있으면 Claude 밖에서는 이 기기에만 저장 */
+  var FIREBASE_CONFIG=null;
   var store={get:function(k){try{return localStorage.getItem(k)}catch(e){return null}},
              set:function(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
   function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
@@ -386,8 +391,8 @@ footer{font-size:.8rem;color:var(--muted)}
     });
     document.querySelectorAll('[data-who]').forEach(function(w){
       var s=state[w.dataset.who]; w.textContent='';
-      if(s&&s.done&&s.by&&names[s.by]){
-        var p=names[s.by];
+      if(s&&s.done&&s.by&&(names[s.by]||(!user&&typeof s.by==='string'))){
+        var p=names[s.by]||{name:s.by};
         if(p.avatarUrl){var img=document.createElement('img');img.src=p.avatarUrl;img.alt='';w.appendChild(img)}
         w.appendChild(document.createTextNode((p.name||'누군가')+' 체크'));
       }
@@ -494,7 +499,8 @@ footer{font-size:.8rem;color:var(--muted)}
   }
   $('pick-me').addEventListener('click',function(e){
     var b=e.target.closest&&e.target.closest('.who-chip');if(!b)return;
-    me=b.dataset.name; try{store.set('cw-me',me)}catch(x){} renderPick();
+    me=b.dataset.name; if(!user&&db)myId=me; try{store.set('cw-me',me)}catch(x){} renderPick();
+    var mb=$('members');if(mb&&mb.classList.contains('pickable'))mb.querySelectorAll('.m').forEach(function(m){m.classList.toggle('on',m.textContent===me)});if($('me-hint'))$('me-hint').hidden=true;
   });
   $('pick-grid').addEventListener('click',function(e){
     var b=e.target.closest&&e.target.closest('.box');if(!b||game.revealed||!canWrite)return;
@@ -583,7 +589,7 @@ footer{font-size:.8rem;color:var(--muted)}
     });
   }
   function alertMsg(t){var el=$('bingo-msg');if(el){el.textContent=t;el.hidden=false}}
-  function whoName(by){var p=by&&names[by];return p&&p.name?p.name:''}
+  function whoName(by){var p=by&&names[by];if(p&&p.name)return p.name;return !user&&typeof by==='string'?by:''}
   function photoOf(st){return st&&st.done&&typeof st.photo==='string'&&st.photo.indexOf('data:image/')===0?st.photo:''}
 
   function renderStamps(){
@@ -693,24 +699,68 @@ footer{font-size:.8rem;color:var(--muted)}
   renderPlan();
   var started=false;
   var fallback=setTimeout(function(){if(!started)useLocal()},10000);
+  function startShared(){
+    started=true;
+    var tm=setTimeout(function(){setSync('연결 지연',false)},10000);
+    subscribeExtras();
+    db.collection('checks').onSnapshot(function(snap){
+      var next={};snap.docs.forEach(function(d){var v=d.data();if(v)next[d.id]={done:!!v.done,by:v.by||null}});
+      state=next;paint();resolveNames();
+      if(!snap.metadata.fromCache){clearTimeout(tm);clearTimeout(fallback);if(canWrite)setSync('실시간 공유 중',true)}
+    },function(){clearTimeout(tm);setSync('공유 연결 끊김',false)});
+    subscribePick();
+    db.doc('settings/plan').onSnapshot(function(d){
+      var v=d.exists&&d.data(); if(v&&(v.plan==='a'||v.plan==='b')&&v.plan!==plan&&!planPending){plan=v.plan;renderPlan()}
+    },function(){});
+  }
+
+  /* Claude 밖(GitHub Pages 등)에서 열면: 계정 없이 Firebase 실시간 DB로 공유 */
+  function loadScript(src){return new Promise(function(ok,no){var t=document.createElement('script');t.src=src;t.onload=ok;t.onerror=no;document.head.appendChild(t)})}
+  function firebaseDb(fdb){
+    var root='trip/';
+    function snapDoc(s){var v=s.val();return {id:s.key,exists:v!==null&&v!==undefined,data:function(){return v===null?undefined:v},metadata:{fromCache:false,hasPendingWrites:false}}}
+    function docRef(path){var r=fdb.ref(root+path);return {
+      set:function(d){return r.set(JSON.parse(JSON.stringify(d)))},
+      onSnapshot:function(next,err){var h=function(s){next(snapDoc(s))};r.on('value',h,function(e){if(err)err({code:'unavailable',message:String(e)})});return function(){r.off('value',h)}}
+    }}
+    return {
+      doc:docRef,
+      collection:function(name){var r=fdb.ref(root+name);return {
+        doc:function(id){return docRef(name+'/'+id)},
+        onSnapshot:function(next,err){var h=function(s){var docs=[];s.forEach(function(c){docs.push(snapDoc(c))});next({docs:docs,size:docs.length,empty:!docs.length,metadata:{fromCache:false,hasPendingWrites:false}})};
+          r.on('value',h,function(e){if(err)err({code:'unavailable',message:String(e)})});return function(){r.off('value',h)}}
+      }}
+    };
+  }
+  function startFirebase(){
+    var V='10.12.2';
+    loadScript('https://www.gstatic.com/firebasejs/'+V+'/firebase-app-compat.js')
+      .then(function(){return loadScript('https://www.gstatic.com/firebasejs/'+V+'/firebase-database-compat.js')})
+      .then(function(){
+        firebase.initializeApp(FIREBASE_CONFIG);
+        db=firebaseDb(firebase.database()); user=null; myId=me||null;
+        enableMemberPick(); startShared();
+      }).catch(function(){useLocal();setSync('공유 연결 실패 · 이 기기에만 저장',false)});
+  }
+  function enableMemberPick(){
+    var box=$('members'); box.classList.add('pickable');
+    function mark(){box.querySelectorAll('.m').forEach(function(m){m.classList.toggle('on',m.textContent===me)});$('me-hint').hidden=!!me}
+    box.addEventListener('click',function(e){
+      var m=e.target.closest&&e.target.closest('.m');if(!m)return;
+      me=m.textContent; myId=me; try{store.set('cw-me',me)}catch(x){} mark(); renderPick();
+    });
+    mark();
+  }
+
   if(window.claude&&window.claude.use){
     Promise.all([window.claude.use('db'),window.claude.use('user')]).then(function(r){
       if(!r[0]){clearTimeout(fallback);useLocal();return}
-      started=true; db=r[0]; user=r[1];
-      var tm=setTimeout(function(){setSync('연결 지연',false)},10000);
+      db=r[0]; user=r[1];
       Promise.resolve(user&&user.id?user.id():null).then(function(id){myId=id}).catch(function(){});
-      subscribeExtras();
-      db.collection('checks').onSnapshot(function(snap){
-        var next={};snap.docs.forEach(function(d){var v=d.data();if(v)next[d.id]={done:!!v.done,by:v.by||null}});
-        state=next;paint();resolveNames();
-        if(!snap.metadata.fromCache){clearTimeout(tm);clearTimeout(fallback);if(canWrite)setSync('실시간 공유 중',true)}
-      },function(){clearTimeout(tm);setSync('공유 연결 끊김',false)});
-      subscribePick();
-      db.doc('settings/plan').onSnapshot(function(d){
-        var v=d.exists&&d.data(); if(v&&(v.plan==='a'||v.plan==='b')&&v.plan!==plan&&!planPending){plan=v.plan;renderPlan()}
-      },function(){});
+      startShared();
     }).catch(function(){clearTimeout(fallback);useLocal()});
-  }else{clearTimeout(fallback);useLocal()}
+  }else if(FIREBASE_CONFIG){clearTimeout(fallback);startFirebase()}
+  else{clearTimeout(fallback);useLocal()}
 
 
   /* 눈 */
