@@ -270,7 +270,7 @@ footer{font-size:.8rem;color:var(--muted)}
       <input type="text" id="pick-names" value="나윤, 종호, 채연, 영선" autocomplete="off">
       <button type="button" class="btn" id="pick-new">새 판 시작</button>
     </div>
-    <p id="pick-hint" style="color:var(--muted);font-size:.88rem">새 판 시작을 누르면 번호가 적힌 선물 상자가 나와요. 각자 번호를 고르고 공개하면, 그 번호에 누구 선물이 들어 있었는지 열려요. 자기 선물은 안 걸려요.</p>
+    <p id="pick-hint" style="color:var(--muted);font-size:.88rem">새 판 시작을 누르면 번호가 적힌 선물 상자가 나와요. 각자 번호를 고르고 공개하면, 그 번호에 누구 선물이 들어 있었는지 열려요. 자기 선물이 나오면 자동으로 다른 사람과 바꿔요.</p>
     <div id="pick-body" hidden style="display:flex;flex-direction:column;gap:14px">
       <div><p style="color:var(--muted);font-size:.88rem;margin-bottom:8px">나는</p><div class="who-row" id="pick-me"></div></div>
       <div class="boxes" id="pick-grid"></div>
@@ -464,16 +464,24 @@ footer{font-size:.8rem;color:var(--muted)}
 
   function players(){return parseNames(game.names||'')}
   function pickOf(name){for(var k in picks)if(picks[k]===name)return +k;return 0}
-  /* 자기 선물은 절대 안 걸리도록: 고른 사람 → 선물 주인을 균등한 무작위 짝(자기 제외)으로 정함 */
-  function giverMap(){
-    var P=players(), n=P.length, R=rng((game.seed||1)^0x51ED270B), perm;
-    if(n<2)return {};
-    for(var tries=0;tries<500;tries++){
-      perm=P.map(function(_,i){return i});
-      for(var i=n-1;i>0;i--){var j=Math.floor(R()*(i+1)),t=perm[i];perm[i]=perm[j];perm[j]=t}
-      if(perm.every(function(v,i){return v!==i}))break;
+  /* 새 판마다 상자 속 선물을 무작위로 섞어 둠 → 어떤 번호를 고르느냐에 따라 받는 선물이 달라짐.
+     자기 선물이 나온 사람은 자동으로 바꿈(2명 이상이면 그 사람들끼리 돌리고, 1명이면 다른 한 명과 맞바꿈) */
+  function giftResult(){
+    var P=players(), n=P.length, R=rng((game.seed||1)^0x51ED270B);
+    var box=P.slice();
+    for(var i=n-1;i>0;i--){var j=Math.floor(R()*(i+1)),t=box[i];box[i]=box[j];box[j]=t}
+    var got={}, swap={};
+    P.forEach(function(nm){var k=pickOf(nm);got[nm]=k?box[k-1]:''});
+    var fixed=P.filter(function(nm){return got[nm]===nm});
+    if(fixed.length>=2){
+      for(var q=fixed.length-1;q>0;q--){var r2=Math.floor(R()*(q+1)),t2=fixed[q];fixed[q]=fixed[r2];fixed[r2]=t2}
+      var g=fixed.map(function(nm){return got[nm]});
+      fixed.forEach(function(nm,i){got[nm]=g[(i+1)%fixed.length];swap[nm]=fixed[(i+1)%fixed.length]});
+    }else if(fixed.length===1){
+      var f=fixed[0], others=P.filter(function(x){return x!==f}), o=others[Math.floor(R()*others.length)];
+      var tmp=got[f];got[f]=got[o];got[o]=tmp;swap[f]=o;swap[o]=f;
     }
-    var m={};P.forEach(function(nm,i){m[nm]=P[perm[i]]});return m;
+    return {box:box,got:got,swap:swap};
   }
   function renderPick(){
     var P=players(), n=P.length, started=game.seed!==null&&n>=2;
@@ -484,18 +492,18 @@ footer{font-size:.8rem;color:var(--muted)}
       var done=pickOf(nm);
       return '<button type="button" class="who-chip'+(me===nm?' on':'')+'" data-name="'+esc(nm)+'" style="--c:'+COLORS[i%COLORS.length]+'">'+esc(nm)+(done?' · '+done+'번':'')+'</button>';
     }).join('');
-    var gm=game.revealed?giverMap():{};
+    var res=game.revealed?giftResult():{box:[],got:{},swap:{}};
     $('pick-grid').innerHTML=P.map(function(_,i){
       var k=i+1, who=picks[k]||'', open=game.revealed&&who, ci=who?P.indexOf(who):-1;
       return '<button type="button" class="box'+(who?' taken':'')+(open?' open':'')+(me&&who===me?' mine':'')+'" data-k="'+k+'" style="--d:'+(i*0.35)+'s'+(ci>=0?';--c:'+COLORS[ci%COLORS.length]:'')+'">'+
         '<span class="bx-in"><span class="bx-front"><span class="bx-num">'+k+'</span>'+(who?'<span class="bx-who">'+esc(who)+'</span>':'')+'</span>'+
-        '<span class="bx-back"><span class="bx-sub">'+k+'번 · '+esc(who)+'</span><span class="bx-gift">'+esc(gm[who]||'')+'</span><span class="bx-sub">의 선물</span></span></span></button>';
+        '<span class="bx-back"><span class="bx-sub">'+k+'번 · '+esc(who)+'</span><span class="bx-gift">'+esc(res.box[i]||'')+'</span><span class="bx-sub">의 선물</span></span></span></button>';
     }).join('');
     var cnt=P.filter(function(nm){return pickOf(nm)}).length, all=cnt===n;
     $('pick-status').textContent=game.revealed?'공개 완료!':(all?'다 골랐어요. 공개해 볼까요?':(me?(pickOf(me)?me+'님은 '+pickOf(me)+'번. ':me+'님, 번호를 골라 주세요. ')+cnt+' / '+n+'명':'먼저 위에서 내 이름을 눌러 주세요. '+cnt+' / '+n+'명'));
     $('pick-reveal').disabled=!all||game.revealed;
     $('pick-reveal').hidden=game.revealed;
-    $('pick-result').innerHTML=game.revealed?P.map(function(nm){return '<li><b>'+esc(nm)+'</b> ← '+esc(gm[nm]||'')+'의 선물 ('+pickOf(nm)+'번)</li>'}).join(''):'';
+    $('pick-result').innerHTML=game.revealed?P.map(function(nm){return '<li><b>'+esc(nm)+'</b> ← '+esc(res.got[nm]||'')+'의 선물 ('+pickOf(nm)+'번'+(res.swap[nm]?' · '+(res.box[pickOf(nm)-1]===nm?'자기 선물이 나와서 ':'')+esc(res.swap[nm])+'와 바꿈':'')+')</li>'}).join(''):'';
   }
   $('pick-me').addEventListener('click',function(e){
     var b=e.target.closest&&e.target.closest('.who-chip');if(!b)return;
